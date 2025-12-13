@@ -44,6 +44,7 @@ export interface BrowserFlagOptions {
   browserDebugPort?: number;
   model: ModelName;
   verbose?: boolean;
+  geminiFast?: boolean;
 }
 
 export async function buildBrowserConfig(options: BrowserFlagOptions): Promise<BrowserSessionConfig> {
@@ -91,7 +92,8 @@ export async function buildBrowserConfig(options: BrowserFlagOptions): Promise<B
     allowCookieErrors: options.browserAllowCookieErrors ?? true,
     remoteChrome,
     extendedThinking: options.browserExtendedThinking ? true : undefined,
-  };
+    geminiMode: options.geminiFast ? 'fast' : 'thinking',
+  } as BrowserSessionConfig;
 }
 
 function selectBrowserPort(options: BrowserFlagOptions): number | null {

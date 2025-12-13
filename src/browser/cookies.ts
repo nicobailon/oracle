@@ -14,28 +14,39 @@ export async function syncCookies(
     filterNames?: string[] | null;
     inlineCookies?: CookieParam[] | null;
     cookiePath?: string | null;
+    skipDefaultUrls?: boolean;
   } = {},
 ) {
-  const { allowErrors = false, filterNames, inlineCookies, cookiePath } = options;
+  const { allowErrors = false, filterNames, inlineCookies, cookiePath, skipDefaultUrls = false } = options;
   try {
     const cookies = inlineCookies?.length
       ? normalizeInlineCookies(inlineCookies, new URL(url).hostname)
-      : await readChromeCookies(url, profile, filterNames ?? undefined, cookiePath ?? undefined);
+      : await readChromeCookies(url, profile, filterNames ?? undefined, cookiePath ?? undefined, skipDefaultUrls);
     if (!cookies.length) {
       return 0;
     }
     let applied = 0;
+    let failed = 0;
     for (const cookie of cookies) {
       const cookieWithUrl = attachUrl(cookie, url);
       try {
         const result = await Network.setCookie(cookieWithUrl);
         if (result?.success) {
           applied += 1;
+        } else {
+          failed += 1;
+          if (process.env.ORACLE_DEBUG_COOKIES === '1') {
+            logger(`Cookie rejected by CDP: ${cookie.name} (domain: ${cookie.domain}, url: ${cookieWithUrl.url})`);
+          }
         }
       } catch (error) {
+        failed += 1;
         const message = error instanceof Error ? error.message : String(error);
         logger(`Failed to set cookie ${cookie.name}: ${message}`);
       }
+    }
+    if (failed > 0 && process.env.ORACLE_DEBUG_COOKIES === '1') {
+      logger(`Cookie sync: ${applied} applied, ${failed} rejected`);
     }
     return applied;
   } catch (error) {
@@ -53,8 +64,11 @@ async function readChromeCookies(
   profile?: string | null,
   filterNames?: string[],
   cookiePath?: string | null,
+  skipDefaultUrls = false,
 ): Promise<CookieParam[]> {
-  const urlsToCheck = Array.from(new Set([stripQuery(url), ...COOKIE_URLS]));
+  const urlsToCheck = skipDefaultUrls
+    ? [stripQuery(url)]
+    : Array.from(new Set([stripQuery(url), ...COOKIE_URLS]));
   const merged = new Map<string, CookieParam>();
   const allowlist = normalizeCookieNames(filterNames);
   for (const candidateUrl of urlsToCheck) {

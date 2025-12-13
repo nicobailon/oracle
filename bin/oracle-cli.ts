@@ -3,6 +3,7 @@ import 'dotenv/config';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
+import path from 'node:path';
 import { Command, Option } from 'commander';
 import type { OptionValues } from 'commander';
 // Allow `npx @steipete/oracle oracle-mcp` to resolve the MCP server even though npx runs the default binary.
@@ -368,6 +369,7 @@ program
   .addOption(new Option('--browser-hide-window', 'Hide the Chrome window after launch (macOS headful only).').hideHelp())
   .addOption(new Option('--browser-keep-browser', 'Keep Chrome running after completion.').hideHelp())
   .addOption(new Option('--browser-extended-thinking', 'Select Extended thinking time for GPT-5.2 Thinking model.').hideHelp())
+  .addOption(new Option('--gemini-fast', 'Use Gemini "Fast" mode instead of "Thinking with 3 Pro" in browser mode.').default(false))
   .addOption(
     new Option('--browser-allow-cookie-errors', 'Continue even if Chrome cookies cannot be copied.').hideHelp(),
   )
@@ -759,21 +761,17 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   const isCodex = primaryModelCandidate.startsWith('gpt-5.1-codex');
   const isClaude = primaryModelCandidate.startsWith('claude');
   const userForcedBrowser = options.browser || options.engine === 'browser';
-  const hasNonGptBrowserTarget =
+  const isBrowserCompatibleModel = (model: string) =>
+    model.startsWith('gpt-') || model.startsWith('o1') || model.startsWith('gemini');
+  const hasUnsupportedBrowserTarget =
     (engine === 'browser' || userForcedBrowser) &&
     (normalizedMultiModels.length > 0
-      ? normalizedMultiModels.some((model) => !model.startsWith('gpt-'))
-      : !resolvedModelCandidate.startsWith('gpt-'));
-  if (hasNonGptBrowserTarget) {
+      ? normalizedMultiModels.some((model) => !isBrowserCompatibleModel(model))
+      : !isBrowserCompatibleModel(resolvedModelCandidate));
+  if (hasUnsupportedBrowserTarget) {
     throw new Error(
-      'Browser engine only supports GPT-series ChatGPT models. Re-run with --engine api for Grok, Claude, Gemini, or other non-GPT models.'
+      'Browser engine only supports GPT-series (ChatGPT) and Gemini models. Re-run with --engine api for Claude or other models.'
     );
-  }
-  if (isGemini && userForcedBrowser) {
-    throw new Error('Gemini is only supported via API. Use --engine api.');
-  }
-  if (isGemini && engine === 'browser') {
-    engine = 'api';
   }
   if (isClaude && engine === 'browser') {
     console.log(chalk.dim('Browser engine is not supported for Claude models; switching to API.'));
@@ -790,7 +788,7 @@ async function runRootCommand(options: CliOptions): Promise<void> {
     throw new Error('--remote-host does not support --models yet. Use API engine locally instead.');
   }
   const resolvedModel: ModelName =
-    normalizedMultiModels[0] ?? (isGemini ? resolveApiModel(cliModelArg) : resolvedModelCandidate);
+    normalizedMultiModels[0] ?? (isGemini && engine !== 'browser' ? resolveApiModel(cliModelArg) : resolvedModelCandidate);
   const effectiveModelId = resolvedModel.startsWith('gemini')
     ? resolveGeminiModelId(resolvedModel)
     : isKnownModel(resolvedModel)
@@ -950,7 +948,17 @@ async function runRootCommand(options: CliOptions): Promise<void> {
   }
 
   if (options.file && options.file.length > 0) {
-    await readFiles(options.file, { cwd: process.cwd() });
+    const MEDIA_EXTENSIONS = new Set([
+      '.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v',
+      '.mp3', '.wav', '.aac', '.flac', '.ogg', '.m4a',
+      '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg', '.heic', '.heif',
+      '.pdf',
+    ]);
+    const isMediaFile = (f: string) => MEDIA_EXTENSIONS.has(path.extname(f).toLowerCase());
+    const textFiles = engine === 'browser' ? options.file.filter((f) => !isMediaFile(f)) : options.file;
+    if (textFiles.length > 0) {
+      await readFiles(textFiles, { cwd: process.cwd() });
+    }
   }
 
   const getSource = (key: keyof CliOptions) => program.getOptionValueSource?.(key as string) ?? undefined;

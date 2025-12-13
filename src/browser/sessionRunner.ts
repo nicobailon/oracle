@@ -5,6 +5,8 @@ import { formatTokenCount } from '../oracle/runUtils.js';
 import type { BrowserSessionConfig, BrowserRuntimeMetadata } from '../sessionStore.js';
 import { runBrowserMode } from '../browserMode.js';
 import type { BrowserRunResult } from '../browserMode.js';
+import { runGeminiBrowserMode } from './gemini/index.js';
+import type { GeminiMode } from './gemini/types.js';
 import { assembleBrowserPrompt } from './prompt.js';
 import { BrowserAutomationError } from '../oracle/errors.js';
 import type { BrowserLogger } from './types.js';
@@ -38,11 +40,7 @@ export async function runBrowserSessionExecution(
   { runOptions, browserConfig, cwd, log }: RunBrowserSessionArgs,
   deps: BrowserSessionRunnerDeps = {},
 ): Promise<BrowserExecutionResult> {
-  if (runOptions.model.startsWith('gemini')) {
-    throw new BrowserAutomationError('Gemini models are not available in browser mode. Re-run with --engine api.', {
-      stage: 'preflight',
-    });
-  }
+  const isGeminiModel = runOptions.model.startsWith('gemini');
   const assemblePrompt = deps.assemblePrompt ?? assembleBrowserPrompt;
   const executeBrowser = deps.executeBrowser ?? runBrowserMode;
   const promptArtifacts = await assemblePrompt(runOptions, { cwd });
@@ -91,20 +89,37 @@ export async function runBrowserSessionExecution(
   const persistRuntimeHint = deps.persistRuntimeHint ?? (() => {});
   let browserResult: BrowserRunResult;
   try {
-    browserResult = await executeBrowser({
-      prompt: promptArtifacts.composerText,
-      attachments: promptArtifacts.attachments,
-      fallbackSubmission: promptArtifacts.fallback
-        ? { prompt: promptArtifacts.fallback.composerText, attachments: promptArtifacts.fallback.attachments }
-        : undefined,
-      config: browserConfig,
-      log: automationLogger,
-      heartbeatIntervalMs: runOptions.heartbeatIntervalMs,
-      verbose: runOptions.verbose,
-      runtimeHintCb: async (runtime) => {
-        await persistRuntimeHint({ ...runtime, controllerPid: runtime.controllerPid ?? process.pid });
-      },
-    });
+    if (isGeminiModel) {
+      const geminiMode: GeminiMode = (browserConfig as { geminiMode?: GeminiMode }).geminiMode ?? 'thinking';
+      browserResult = await runGeminiBrowserMode({
+        prompt: promptArtifacts.composerText,
+        attachments: promptArtifacts.attachments,
+        config: {
+          ...browserConfig,
+          geminiMode,
+        },
+        log: automationLogger,
+        verbose: runOptions.verbose,
+        runtimeHintCb: async (runtime) => {
+          await persistRuntimeHint({ ...runtime, controllerPid: runtime.controllerPid ?? process.pid });
+        },
+      });
+    } else {
+      browserResult = await executeBrowser({
+        prompt: promptArtifacts.composerText,
+        attachments: promptArtifacts.attachments,
+        fallbackSubmission: promptArtifacts.fallback
+          ? { prompt: promptArtifacts.fallback.composerText, attachments: promptArtifacts.fallback.attachments }
+          : undefined,
+        config: browserConfig,
+        log: automationLogger,
+        heartbeatIntervalMs: runOptions.heartbeatIntervalMs,
+        verbose: runOptions.verbose,
+        runtimeHintCb: async (runtime) => {
+          await persistRuntimeHint({ ...runtime, controllerPid: runtime.controllerPid ?? process.pid });
+        },
+      });
+    }
   } catch (error) {
     if (error instanceof BrowserAutomationError) {
       throw error;

@@ -156,7 +156,7 @@ function normalizeCookie(
   fallbackHost: string,
 ): CookieParam | null {
   if (!cookie?.name) return null;
-  const domain = cookie.domain?.startsWith('.') ? cookie.domain.slice(1) : cookie.domain ?? fallbackHost;
+  const domain = cookie.domain ?? fallbackHost;
   const expires = normalizeExpiration(cookie.expires);
   const secure = typeof cookie.Secure === 'boolean' ? cookie.Secure : true;
   const httpOnly = typeof cookie.HttpOnly === 'boolean' ? cookie.HttpOnly : false;
